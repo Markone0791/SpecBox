@@ -1,0 +1,11 @@
+label:
+- color: '#000000'
+  name: __background__
+- color: '#00ff00'
+  name: 飞控信号
+- color: '#ff0000'
+  name: 图传信号
+- color: '#00aaff'
+  name: 蓝牙信号
+- color: '#ffff00'
+  name: WiFi信号

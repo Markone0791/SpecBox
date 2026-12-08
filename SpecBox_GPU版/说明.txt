@@ -1,0 +1,81 @@
+SpecBox GPU 版（在线安装）
+==========================
+
+和离线包功能完全一样，区别只有两点：
+  * 依赖从网上下载，包体很小，不用带 wheels
+  * 装的是 CUDA 版 PyTorch，有 NVIDIA 显卡时会自动用 GPU 训练和推理
+
+需要：Windows x64、Python 3.10–3.13、能上网、约 6 GB 磁盘。
+
+
+一、装环境（只做一次）
+----------------------
+双击 install.bat
+
+它会：
+  1. 找一个 3.10 以上的 Python
+  2. 在本目录建 .venv（不动系统 Python）
+  3. 问你要哪个 CUDA 版本：
+       1 = cu126   GTX 10xx / RTX 20xx / 30xx / 40xx   ← 一般选这个
+       2 = cu128   RTX 50xx 及更新的卡
+       3 = cpu     没有 NVIDIA 显卡
+  4. 下载 PyTorch（约 2.5–3 GB，慢是正常的）
+  5. 装 ultralytics 及其依赖
+  6. 自动验证：打印 torch 版本、CUDA 是否可用、显卡型号
+
+装完看到
+  cuda ready  True
+  device      NVIDIA GeForce RTX xxxx
+就说明 GPU 生效了。如果显示 False，见下面「CUDA 不可用」。
+
+
+二、启动
+--------
+双击 start.bat。它优先用 .venv 里的 Python，找不到才退回系统 Python。
+
+
+三、下载模型
+------------
+菜单「工具 → 下载模型（YOLO / SAM）」
+
+  * YOLO 检测：yolo11n/s/m/l/x.pt，训练用的基础权重（n 最快）
+  * YOLO 分割：yolo11n-seg / yolo11s-seg
+  * SAM：sam2.1_t/s/b/l、sam_b、mobile_sam，点选分割用
+
+勾选后点「下载选中」，下到本程序目录。
+训练对话框的「基础模型」下拉框会自动列出已下载的 .pt。
+
+
+四、CUDA 不可用怎么办
+---------------------
+先跑这条看看报什么：
+  .venv\Scripts\python.exe -c "import torch;print(torch.__version__, torch.cuda.is_available())"
+
+  * 输出 +cpu        → 装成 CPU 版了，重跑 install.bat 选 1 或 2
+  * 输出 False       → 驱动太旧。去 NVIDIA 官网更新显卡驱动（不用装 CUDA Toolkit）
+  * RTX 50 系列     → 必须选 cu128，cu126 不支持 Blackwell
+
+
+五、下载太慢
+------------
+国内网络可以用清华镜像，装完后手动补：
+
+  .venv\Scripts\python.exe -m pip install ultralytics -i https://pypi.tuna.tsinghua.edu.cn/simple
+
+PyTorch 镜像：
+  .venv\Scripts\python.exe -m pip install torch torchvision --index-url https://mirrors.tuna.tsinghua.edu.cn/pytorch-wheels/cu126
+
+
+六、显存不够
+------------
+训练对话框里把 batch 调小（8 → 4 → 2），imgsz 从 640 降到 512。
+报错 "CUDA out of memory" 就是这个原因。
+
+SAM 用大模型（sam2.1_l）也很吃显存，日常用 sam2.1_t 就够。
+
+
+七、和离线包的关系
+------------------
+两者代码同一份，数据格式完全兼容：
+  * 离线机标的 _specbox 可以直接拷到这台继续标
+  * 这边训出来的 best.pt 也能拷回离线机做预标

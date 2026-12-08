@@ -1,0 +1,57 @@
+# ============================================================
+# SpecBox — Git 忽略规则
+# 原则：只把「源码 / 文档 / 脚本 / 小样例」纳入版本管理，
+#       大体积二进制（>100MB）与用户标注数据一律排除。
+# ============================================================
+
+# ---------- 大体积离线依赖与运行时（GitHub 单文件上限 100 MB） ----------
+SpecBox_最终版/wheels/
+SpecBox_最终版/python-*.exe
+SpecBox_最终版/vc_redist.x64.exe
+
+# ---------- 模型权重（体积大，且可从官方地址重新下载，见 README） ----------
+*.pt
+*.pth
+*.onnx
+*.engine
+*.mlpackage
+
+# ---------- 分发包 / 压缩包（构建产物，不纳入版本管理） ----------
+*.zip
+*.7z
+*.rar
+*.exe
+*.msi
+SpecBox_最终版.zip
+SpecBox_GPU版.zip
+
+# ---------- Python ----------
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+env/
+.pytest_cache/
+
+# ---------- 本地开发草稿、临时文件、日志 ----------
+_pip_tmp/
+_tmptest/
+pip-build-tracker-*/
+pip-download-*/
+pip-unpack-*/
+*.log
+_merge_export*.py
+_verify_export.py
+
+# ---------- 用户标注数据与备份（属于个人数据，不入库） ----------
+旧数据备份/
+标签/
+_specbox/models/
+_specbox/runs/
+_specbox/train_data/
+
+# ---------- 操作系统 ----------
+Thumbs.db
+desktop.ini
+.DS_Store

@@ -1,0 +1,5 @@
+pillow>=9.0
+numpy>=1.20
+
+# 可选：启用 SAM 点选（CPU 可用，但会连带安装 torch，约 2-3 GB）
+# ultralytics>=8.3

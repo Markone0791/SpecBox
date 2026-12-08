@@ -1,0 +1,97 @@
+SpecBox 离线包（Python 3.13 / Windows 64 位）
+============================================================
+实测通过：Python 3.13.2 + Windows 10 x64，35 个依赖全部离线装好，
+SAM 能正常出框（CPU 约 4 秒/次）。
+
+三个 bat 分别干什么（文件名用英文，避免 cmd 中文乱码）
+----------------------------------------------------
+install.bat    安装：离线装依赖 + 自检 + 启动（第一次用这个）
+start.bat      日常启动
+diagnose.bat   诊断：python 在哪、依赖装没装（出问题时先跑它）
+
+三步走
+------
+1) 装 Python 3.13（机器上已经有了就跳过）
+   双击 python-3.13.17-amd64.exe
+   ★ 第一屏必须勾 "Add python.exe to PATH"
+   ★ 选 Install Now，默认组件不要改
+   装完把已经打开的 cmd 窗口全部关掉
+
+2) 双击 install.bat
+   它会：找 Python（python / py -3.13 / py 都试）→ 离线安装 wheels 里
+   35 个包 → 自检 → 打开标注工具。
+   第一次大约 3~5 分钟（torch 有 116 MB 要解压），之后不用再跑。
+
+3) 以后每次直接双击 start.bat
+
+如果提示 "python 不是内部或外部命令"
+------------------------------------
+说明 Python 装了但没进 PATH。不用重装，直接用 py 启动器：
+
+    cd /d "本目录路径"
+    py -3.13 -m pip install --no-index --find-links wheels ultralytics
+    py -3.13 specbox.py --selftest
+    py -3.13 specbox.py
+
+想确认机器上到底有几个 Python：   py --list
+
+包里有什么
+----------
+specbox.py              标注工具主程序
+install.bat             安装 + 自检 + 启动
+start.bat               日常启动
+diagnose.bat            诊断
+wheels\                 35 个离线依赖（ultralytics + torch + 其余，268 MB）
+sam2.1_t.pt             SAM 权重（勾选 SAM 时才用到）
+yolo11n.pt              YOLO 预训练权重（5.6 MB），「训练」时会自动用它微调
+python-3.13.17-amd64.exe  Python 安装包（机器上没装时才需要）
+示例数据\                6 张合成频谱图，用来验证工具是否正常
+README.md               完整用法、快捷键、导出说明
+部署清单.md              环境要求与报错对照
+iq_info.py              可选：查看 IQ 文件的采样点/帧数/时长
+
+验证是否装好
+------------
+py -3.13 specbox.py --selftest
+输出 SELFTEST OK 就说明环境正常。
+
+注意
+----
+* 本包只适用 Python 3.13 x64。3.8~3.12 装不上（wheel 是 cp313 的）。
+* 别和以前的 "SpecBox" / "离线包" 混放，那些是 3.7 的旧包，已废弃。
+* 所有 .bat 都是纯英文、纯 ASCII，就是为了避免 cmd 编码问题。
+* SAM 在 CPU 上每次点击约 4 秒，日常批量标注用魔术棒更快。
+* 工具完全离线运行，不联网。
+* 训练（v1.3）：工具栏「训练」→ 默认 imgsz 640、patience 30 早停，
+  日志窗口实时打印每轮 box/cls/dfl loss、P/R/mAP50、学习率。
+  CPU 上 300 张 120 轮大约 6–12 小时，可以先跑 10 轮看收敛趋势。
+* 训练完 best.pt 在 <图片目录>\_specbox\models\，"预标"按钮会直接用它。
+
+torch 加载失败怎么办
+--------------------
+症状：点「训练」弹出 "WinError 1114 动态链接库(DLL)初始化例程失败"，
+或提示 torch\lib\c10.dll 加载不了。
+
+注意：这不是"没装"，装是装上了，是它的依赖 DLL 初始化失败。
+按下面顺序试，多数第一条就能解决：
+
+1) PATH 里有 Anaconda / conda（你机器上装过 Anaconda 5.3）
+   conda 自带的 mkl / libiomp5md 会抢在 torch 前面加载。
+   新版 specbox.py 启动训练时会自动把 conda 从 PATH 里摘掉（只影响本进程）。
+   如果还不行，手动验证：cmd 里先执行
+       set "PATH=C:\Windows\System32;C:\Windows"
+   再在同一个窗口里  py -3.13 specbox.py
+   能起来就说明是这个问题 —— 去系统环境变量里把 conda 那几条删掉即可。
+
+2) 缺 VC++ 运行库：双击本目录的 vc_redist.x64.exe，装完重启工具。
+
+3) 杀毒软件拦截了 torch\lib 下的 DLL，把 Python 安装目录加入白名单。
+
+4) 机器太老不支持 AVX2（2013 年以前的 CPU），torch 2.x 跑不了，无解。
+
+一键自检（把输出发我）：
+    py -3.13 check_torch.py
+或者直接双击 diagnose.bat。
+
+注：torch 只影响「训练」和「预标」，标注、导出、SAM 之外的其余功能都不受影响。
+* 标注数据存在图片目录下的 _specbox\ 里，换机器整目录拷走即可。
