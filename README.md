@@ -148,7 +148,7 @@ pip download ultralytics -d wheels --python-version 3.13 --only-binary=:all: --p
 
 ## 许可证
 
-本项目采用 [MIT License](LICENSE) 开源，Copyright (c) 2026 Wan-guyu。
+本项目采用 [MIT License](LICENSE) 开源，Copyright (c) 2026 Guyu Wan。
 
 你可以自由使用、修改、分发、商用，只需保留版权声明与许可声明。
 
