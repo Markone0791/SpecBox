@@ -1,5 +1,7 @@
 # SpecBox —— 频谱图矩形框标注工具
 
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+
 面向**时频图（spectrogram）**的 YOLO 目标检测标注工具。单个 Python 脚本、tkinter 界面，可在**完全离线**的 Windows 机器上运行。
 
 > 典型场景：无人机射频信号的时频图，点一下信号块就自动生成贴合的外接矩形框，再导成 YOLO `txt` 直接训练。
@@ -146,4 +148,19 @@ pip download ultralytics -d wheels --python-version 3.13 --only-binary=:all: --p
 
 ## 许可证
 
-本仓库暂未指定开源许可证（默认保留所有权利）。若希望他人复用，请补充 `LICENSE` 文件。
+本项目采用 [MIT License](LICENSE) 开源，Copyright (c) 2026 Wan-guyu。
+
+你可以自由使用、修改、分发、商用，只需保留版权声明与许可声明。
+
+### 第三方依赖
+
+本项目在运行时**可选**调用以下第三方组件，它们不属于本仓库内容，也未被本仓库打包分发：
+
+| 组件 | 许可证 | 说明 |
+|---|---|---|
+| [Ultralytics](https://github.com/ultralytics/ultralytics) | **AGPL-3.0** | 训练、预标、SAM 点选依赖它；未安装时这些功能不可用，其余标注功能不受影响 |
+| YOLO 权重（`yolo11*.pt`） | AGPL-3.0 | 需自行下载，使用即受其许可约束 |
+| [SAM 2.1](https://github.com/facebookresearch/sam2) 权重 | Apache-2.0 | 需自行下载 |
+| Pillow / numpy | HPND / BSD-3-Clause | 仅标注功能所需 |
+
+> 注意：如果你把 `wheels/`（含 ultralytics 包）或 `yolo11*.pt` 与本项目一起打包分发，**整个分发包就需要遵守 AGPL-3.0**。仅使用本仓库代码、由用户自行安装依赖，则本项目按 MIT 授权即可。
