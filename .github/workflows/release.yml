@@ -1,0 +1,27 @@
+name: Publish SpecBox
+on:
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check version and prepare source packages
+        run: |
+          set -eu
+          grep -Fx "VERSION = \"${GITHUB_REF_NAME#v}\"" SpecBox_最终版/specbox.py
+          cmp SpecBox_最终版/specbox.py SpecBox_GPU版/specbox.py
+          git archive --format=zip -o "SpecBox-$GITHUB_REF_NAME.zip" HEAD LICENSE README.md SpecBox_最终版
+          git archive --format=zip -o "SpecBox-GPU-$GITHUB_REF_NAME.zip" HEAD LICENSE README.md SpecBox_GPU版
+          sha256sum *.zip > SHA256SUMS.txt
+      - name: Publish tagged version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "SpecBox $GITHUB_REF_NAME" \
+            --notes-file "releases/$GITHUB_REF_NAME.md" *.zip SHA256SUMS.txt
