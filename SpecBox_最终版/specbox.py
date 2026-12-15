@@ -28,6 +28,8 @@ import shutil
 import threading
 import argparse
 import traceback
+import tempfile
+from contextlib import contextmanager
 
 try:
     import numpy as np
@@ -47,7 +49,7 @@ except ImportError:
     sys.exit(1)
 
 APP = "SpecBox"
-VERSION = "3.9"
+VERSION = "3.9.1"
 
 # OpenCV 可选：装了就用它做洪水填充（快 100 倍），没装退回 PIL
 try:
@@ -67,6 +69,22 @@ PALETTE = [
 # --------------------------------------------------------------------------
 # 纯逻辑部分（不依赖 GUI，可被 --selftest 直接测试）
 # --------------------------------------------------------------------------
+
+@contextmanager
+def atomic_json(path):
+    """同目录写入临时文件，写入完成后再替换旧文件。"""
+    tmp = tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", delete=False,
+                                      dir=os.path.dirname(os.path.abspath(path)))
+    try:
+        with tmp as f:
+            yield f
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp.name, path)
+    finally:
+        if os.path.exists(tmp.name):
+            os.unlink(tmp.name)
+
 
 def list_images(folder):
     """
@@ -308,7 +326,7 @@ def import_isat_jsons(json_dir, image_root, images, classes, log=None):
             if k not in seen:
                 merged.append(b)
                 seen.add(k)
-        with open(jp, "w", encoding="utf-8") as f:
+        with atomic_json(jp) as f:
             json.dump({"image": os.path.basename(img), "width": W, "height": H,
                        "boxes": merged}, f, ensure_ascii=False)
         stat["wrote"] += 1
@@ -425,7 +443,7 @@ def import_yolo_txt(label_dir, image_root, images, classes, names_file=None, log
                 merged.append(b)
                 seen.add(k)
                 added += 1
-        with open(jp, "w", encoding="utf-8") as f:
+        with atomic_json(jp) as f:
             json.dump({"image": os.path.basename(img), "width": W, "height": H,
                        "boxes": merged}, f, ensure_ascii=False)
         stat["wrote"] += 1
@@ -473,8 +491,8 @@ def _scan_merge_source(root):
                     cb = clamp_box([b["x1"], b["y1"], b["x2"], b["y2"]], w, h)
                     if cb:
                         boxes.append((int(b.get("cls", 0)), cb, w, h))
-            except Exception:
-                pass
+            except Exception as exc:
+                raise ValueError(f"标注读取失败：{jp}") from exc
         items.append((p, boxes))
     return {"root": root, "classes": classes, "items": items,
             "n_img": len(items), "n_box": sum(len(b) for _, b in items)}
@@ -619,7 +637,7 @@ def merge_export(sources, out_dir, mode="keep", link_mode="copy",
         f.write("# SpecBox 合并导出\n")
         f.write("path: %s\n" % out_dir.replace("\\", "/"))
         f.write("train: images\n")
-        f.write("val: images\n")
+        f.write("# 未划分验证集，请先拆分训练和验证数据，再配置 val 路径\n")
         f.write("nc: %d\n" % len(plan["class_names"]))
         f.write("names:\n")
         for i, c in enumerate(plan["class_names"]):
@@ -793,7 +811,7 @@ def import_yolo_project(root, images, log=None, on_progress=None):
             continue
         jp = work_paths(root, p)
         os.makedirs(os.path.dirname(jp), exist_ok=True)
-        with open(jp, "w", encoding="utf-8") as f:
+        with atomic_json(jp) as f:
             json.dump({"image": os.path.basename(p), "width": W, "height": H,
                        "boxes": boxes}, f, ensure_ascii=False)
         stat["images"] += 1
@@ -801,7 +819,7 @@ def import_yolo_project(root, images, log=None, on_progress=None):
 
     base = os.path.join(root, WORK_DIR)
     os.makedirs(base, exist_ok=True)
-    with open(os.path.join(base, "classes.json"), "w", encoding="utf-8") as f:
+    with atomic_json(os.path.join(base, "classes.json")) as f:
         json.dump(classes, f, ensure_ascii=False)
 
     log("已导入 YOLO 标签：%d 张图 / %d 个框 / %d 个类别" %
@@ -852,7 +870,7 @@ def reclass_all(folder, images, a, b):
             continue
         n = reclass_boxes(d.get("boxes", []), a, b)
         if n:
-            with open(jp, "w", encoding="utf-8") as f:
+            with atomic_json(jp) as f:
                 json.dump(d, f, ensure_ascii=False)
             files += 1
             total += n
@@ -864,7 +882,7 @@ def export_yolo(image_files, classes, out_dir, box_loader, skip_empty_txt=False,
     """
     导出 YOLO 检测格式。
     box_loader(path) -> (boxes, (w, h))
-    copy_images=True 时把图片也拷到 images/，导出目录即可直接训练。
+    copy_images=True 时复制图片，外部训练前需配置独立验证集。
     返回统计信息。
     """
     lab_dir = os.path.join(out_dir, "labels")
@@ -878,7 +896,7 @@ def export_yolo(image_files, classes, out_dir, box_loader, skip_empty_txt=False,
 
     # 子目录结构原样镜像到 labels/，避免不同子目录下的同名图片互相覆盖
     try:
-        root = os.path.commonpath([os.path.abspath(p) for p in image_files]) if image_files else out_dir
+        root = os.path.commonpath([os.path.dirname(os.path.abspath(p)) for p in image_files]) if image_files else out_dir
     except ValueError:
         root = out_dir
 
@@ -914,21 +932,21 @@ def export_yolo(image_files, classes, out_dir, box_loader, skip_empty_txt=False,
                 else:
                     shutil.copy2(p, dst)
                 n_img += 1
-            except Exception:
-                pass
+            except OSError as exc:
+                raise RuntimeError(f"复制图片失败 {p} → {dst}") from exc
 
     with open(os.path.join(out_dir, "data.yaml"), "w", encoding="utf-8") as f:
         if copy_images:
-            f.write("# SpecBox 导出（图片已复制，可直接训练）\n")
+            f.write("# SpecBox 导出（图片已复制，尚未划分验证集）\n")
             f.write("path: .\n")
             f.write("train: images\n")
-            f.write("val: images\n")
+            f.write("# 未划分验证集，请先拆分训练和验证数据，再配置 val 路径\n")
         else:
             f.write("# SpecBox 导出：只含标签，图片没有复制\n")
             f.write("# 训练前请把 train/val 指向图片所在目录，或改用“同时复制图片”\n")
             f.write("path: %s\n" % root.replace("\\", "/"))
             f.write("train: .\n")
-            f.write("val: .\n")
+            f.write("# 未划分验证集，请先拆分训练和验证数据，再配置 val 路径\n")
         f.write("nc: %d\n" % len(classes))
         f.write("names:\n")
         for i, c in enumerate(classes):
@@ -1203,8 +1221,8 @@ def _collect_items(folder, include_empty=False):
                     cb = clamp_box([b["x1"], b["y1"], b["x2"], b["y2"]], w, h)
                     if cb:
                         boxes.append((int(b.get("cls", 0)), cb, w, h))
-            except Exception:
-                pass
+            except Exception as exc:
+                raise ValueError(f"标注读取失败：{jp}") from exc
         if boxes or include_empty:
             items.append((p, boxes))
     return items
@@ -1226,6 +1244,18 @@ def preview_split(folder, val_ratio=0.2, include_empty=False, split_mode="strati
     return train, val, how
 
 
+def _training_name(name, used):
+    """每个主名唯一，避免同名文件覆盖图片、标签或硬链接指向的原图。"""
+    stem, ext = os.path.splitext(name)
+    candidate = stem
+    i = 1
+    while candidate.casefold() in used:
+        i += 1
+        candidate = f"{stem}__{i}"
+    used.add(candidate.casefold())
+    return candidate + ext
+
+
 def build_train_dataset(folder, classes, val_ratio=0.2, include_empty=False,
                         split_mode="stratified", log=None):
     """
@@ -1235,7 +1265,7 @@ def build_train_dataset(folder, classes, val_ratio=0.2, include_empty=False,
     log = log or (lambda *_a: None)
     root = os.path.abspath(os.path.join(folder, TRAIN_DIR))
     if os.path.isdir(root):
-        shutil.rmtree(root, ignore_errors=True)
+        shutil.rmtree(root)
     for sub in ("images/train", "images/val", "labels/train", "labels/val"):
         os.makedirs(os.path.join(root, sub), exist_ok=True)
 
@@ -1247,10 +1277,12 @@ def build_train_dataset(folder, classes, val_ratio=0.2, include_empty=False,
     val_idx, how = _split_items(items, folder, val_ratio, split_mode, log)
 
     n_train = n_val = n_box = 0
+    used = set()
     for i, (p, boxes) in enumerate(items):
-        stem = os.path.splitext(os.path.basename(p))[0]
+        name = _training_name(os.path.basename(p), used)
+        stem = os.path.splitext(name)[0]
         split = "val" if i in val_idx else "train"
-        dst_img = os.path.join(root, "images", split, os.path.basename(p))
+        dst_img = os.path.join(root, "images", split, name)
         dst_lab = os.path.join(root, "labels", split, stem + ".txt")
         try:
             os.link(p, dst_img)          # 硬链接，不占额外空间
@@ -1393,7 +1425,7 @@ def build_train_dataset_multi(folders, out_base, class_names, val_ratio=0.2,
 
     root = os.path.abspath(os.path.join(out_base, TRAIN_DIR))
     if os.path.isdir(root):
-        shutil.rmtree(root, ignore_errors=True)
+        shutil.rmtree(root)
     for sub in ("images/train", "images/val", "labels/train", "labels/val"):
         os.makedirs(os.path.join(root, sub), exist_ok=True)
 
@@ -1407,10 +1439,12 @@ def build_train_dataset_multi(folders, out_base, class_names, val_ratio=0.2,
         log("  %s：%d 张 → 验证 %d / 训练 %d" % (pref[k] if k < len(pref) else k, nt, nv, nt - nv))
 
     n_train = n_val = n_box = 0
+    used = set()
     dropped = 0
     for i, e in enumerate(entries):
         split = "val" if i in val_idx else "train"
         name = "%s__%s" % (pref[e["src"]], os.path.basename(e["path"]))
+        name = _training_name(name, used)
         stem = os.path.splitext(name)[0]
         dst_img = os.path.join(root, "images", split, name)
         dst_lab = os.path.join(root, "labels", split, stem + ".txt")
@@ -1594,9 +1628,8 @@ def prelabel_folder(model_path, folder, images, classes, conf=0.25, iou=0.5,
     names = model.names if isinstance(model.names, dict) else dict(enumerate(model.names))
 
     # 模型里的类别名对齐到当前类别表，缺的补进去
-    name_to_cls = {n: i for i, n in names.items()}
-    for i, c in enumerate(classes):
-        name_to_cls[c] = i
+    name_to_cls = {name: i for i, name in enumerate(classes)}
+    generic = all(name == f"类别{i}" for i, name in names.items())
 
     stat = {"images": 0, "boxes": 0, "skipped": 0, "failed": 0,
             "overlap": 0, "replaced": 0}
@@ -1613,8 +1646,10 @@ def prelabel_folder(model_path, folder, images, classes, conf=0.25, iou=0.5,
             try:
                 with open(jp, "r", encoding="utf-8") as f:
                     exist = json.load(f).get("boxes", [])
-            except Exception:
-                exist = []
+            except (ValueError, AttributeError, OSError) as exc:
+                log(f"跳过无法读取的标注 {jp}：{exc}")
+                stat["failed"] += 1
+                continue
         if scope == "empty" and exist:
             stat["skipped"] += 1
             continue
@@ -1636,15 +1671,6 @@ def prelabel_folder(model_path, folder, images, classes, conf=0.25, iou=0.5,
         for b in res.boxes:
             cid = int(b.cls[0])
             cname = names.get(cid, str(cid))
-            if cname in name_to_cls:
-                cls = name_to_cls[cname]
-            elif cid < len(classes):
-                # 名字对不上就按序号兜底：合并训练出来的模型叫"类别0..N"，用这个规则
-                cls = cid
-            else:
-                name_to_cls[cname] = len(classes)
-                classes.append(cname)
-                cls = name_to_cls[cname]
             x1, y1, x2, y2 = [float(v) for v in b.xyxy[0]]
             cb = clamp_box([x1, y1, x2, y2], w, h)
             if not cb:
@@ -1654,11 +1680,24 @@ def prelabel_folder(model_path, folder, images, classes, conf=0.25, iou=0.5,
                 stat["overlap"] += 1
                 continue
             kept.append(cb)
+            if generic and 0 <= cid < len(classes):
+                cls = cid
+            elif cname in name_to_cls:
+                cls = name_to_cls[cname]
+            else:
+                cls = len(classes)
+                base = os.path.join(folder, WORK_DIR)
+                os.makedirs(base, exist_ok=True)
+                with atomic_json(os.path.join(base, "classes.json")) as f:
+                    json.dump(classes + [cname], f, ensure_ascii=False, indent=2)
+                classes.append(cname)
+                name_to_cls[cname] = cls
+                log(f"新增类别 {cls}：{cname}")
             boxes.append({"cls": cls, **dict(zip(("x1", "y1", "x2", "y2"), cb))})
             stat["boxes"] += 1
 
         os.makedirs(os.path.dirname(jp), exist_ok=True)
-        with open(jp, "w", encoding="utf-8") as f:
+        with atomic_json(jp) as f:
             json.dump({"image": os.path.basename(p), "width": w, "height": h,
                        "boxes": boxes}, f, ensure_ascii=False)
         stat["images"] += 1
@@ -2308,7 +2347,7 @@ class SpecBox(tk.Tk):
         if not base:
             return
         os.makedirs(base, exist_ok=True)
-        with open(os.path.join(base, "classes.json"), "w", encoding="utf-8") as f:
+        with atomic_json(os.path.join(base, "classes.json")) as f:
             json.dump(self.classes, f, ensure_ascii=False, indent=2)
 
     # ---- 类别颜色 ----
@@ -2330,7 +2369,7 @@ class SpecBox(tk.Tk):
         if not base:
             return
         os.makedirs(base, exist_ok=True)
-        with open(os.path.join(base, "colors.json"), "w", encoding="utf-8") as f:
+        with atomic_json(os.path.join(base, "colors.json")) as f:
             json.dump(self.cls_colors, f, ensure_ascii=False, indent=2)
 
     def cls_color(self, k):
@@ -2570,8 +2609,10 @@ class SpecBox(tk.Tk):
                     cb = clamp_box([b["x1"], b["y1"], b["x2"], b["y2"]], self.W, self.H)
                     if cb:
                         self.boxes.append({"cls": int(b.get("cls", 0)), **dict(zip(("x1", "y1", "x2", "y2"), cb))})
-            except Exception:
-                pass
+            except Exception as exc:
+                self.boxes = []
+                self.img_path = None
+                messagebox.showerror("标注读取失败", f"{jp} 无法读取，已禁止保存此图。{exc}")
         self.fit()
         self.refresh_boxes()
         self.refresh_list_marks()
@@ -2666,7 +2707,7 @@ class SpecBox(tk.Tk):
             n_img += 1
             d["boxes"] = []
             try:
-                with open(jp, "w", encoding="utf-8") as f:
+                with atomic_json(jp) as f:
                     json.dump(d, f, ensure_ascii=False)
             except Exception:
                 pass
@@ -2691,7 +2732,7 @@ class SpecBox(tk.Tk):
             "height": self.H,
             "boxes": self.boxes,
         }
-        with open(jp, "w", encoding="utf-8") as f:
+        with atomic_json(jp) as f:
             json.dump(data, f, ensure_ascii=False)
         self.dirty = False
 
@@ -2699,8 +2740,9 @@ class SpecBox(tk.Tk):
         try:
             if self.dirty:
                 self.save_current()
-        except Exception:
-            pass
+        except Exception as exc:
+            messagebox.showerror("未关闭窗口", f"保存失败，请重试。{exc}")
+            return
         self.destroy()
 
     # ---------------- 视图 ----------------
@@ -3900,7 +3942,7 @@ class SpecBox(tk.Tk):
         v_range = tk.StringVar(value="all")
         ttk.Radiobutton(frm, text="全部 %d 张" % len(self.images), variable=v_range,
                         value="all").grid(row=7, column=1, columnspan=2, sticky="w", pady=(6, 0))
-        cur_name = os.path.basename(self.images[self.idx]) if 0 <= self.idx < len(self.images) else "（无）"
+        cur_name = os.path.basename(self.img_path) if self.img_path else "（无）"
         ttk.Radiobutton(frm, text="只标当前这张：%s" % cur_name, variable=v_range,
                         value="one").grid(row=8, column=0, columnspan=5, sticky="w")
 
@@ -3928,7 +3970,14 @@ class SpecBox(tk.Tk):
         b_start.pack(side="left")
         b_stop = ttk.Button(btns, text="停止", state="disabled")
         b_stop.pack(side="left", padx=6)
-        ttk.Button(btns, text="关闭", command=win.destroy).pack(side="right")
+        def close_prelabel():
+            if state["run"]:
+                state["stop"] = True
+            else:
+                win.destroy()
+
+        win.grab_set()
+        ttk.Button(btns, text="关闭", command=close_prelabel).pack(side="right")
 
         log = tk.Text(win, height=9, wrap="none")
         log.pack(fill="both", expand=True, padx=10, pady=(0, 10))
@@ -3948,6 +3997,7 @@ class SpecBox(tk.Tk):
                     elif kind == "done":
                         state["run"] = False
                         b_start.config(state="normal")
+                        self._sync_class_ui()
                         b_stop.config(state="disabled")
                         if self.img_path:
                             self.load_image(self.img_path)
@@ -3996,10 +4046,10 @@ class SpecBox(tk.Tk):
                 return
             try:
                 if v_range.get() == "one":
-                    if not (0 <= self.idx < len(self.images)):
+                    if not self.img_path:
                         log.insert("end", "当前没有打开的图片\n")
                         return
-                    targets = [self.images[self.idx]]
+                    targets = [self.img_path]
                 else:
                     targets = list(self.images)
                 cfg = {
@@ -4024,7 +4074,7 @@ class SpecBox(tk.Tk):
         b_start.config(command=start)
         b_stop.config(command=lambda: state.__setitem__("stop", True))
         win.after(120, poll)
-        win.protocol("WM_DELETE_WINDOW", lambda: (state.__setitem__("stop", True), win.destroy()))
+        win.protocol("WM_DELETE_WINDOW", close_prelabel)
 
     # ---------------- 导出 ----------------
     def import_menu(self):
@@ -4147,7 +4197,12 @@ class SpecBox(tk.Tk):
                     return
             win.config(cursor="watch")
             win.update_idletasks()
-            sc = _scan_merge_source(d)
+            try:
+                sc = _scan_merge_source(d)
+            except ValueError as exc:
+                win.config(cursor="")
+                messagebox.showerror("无法添加文件夹", str(exc))
+                return
             win.config(cursor="")
             sources.append({"root": d, "prefix": "", "suffix": "",
                             "n_img": sc["n_img"], "n_box": sc["n_box"],
@@ -4438,7 +4493,7 @@ class SpecBox(tk.Tk):
         msg = (f"图片 {stat['images']} 张\n框 {stat['boxes']} 个\n"
                f"空标注 {stat['empty']} 张（已写空 txt）\n")
         if opt["copy"]:
-            msg += f"\n已复制图片 {stat['copied']} 张到 images\\\n可直接拿去训练。\n"
+            msg += f"\n已复制图片 {stat['copied']} 张到 images\\\n外部训练前请划分独立验证集并配置 data.yaml。\n"
         else:
             msg += "\n未复制图片，只导出了标签。\n"
         msg += f"\n目录：{out}"
@@ -4457,7 +4512,7 @@ class SpecBox(tk.Tk):
 
         ttk.Label(win, text="导出为 YOLO 数据集", font=("Microsoft YaHei UI", 10, "bold")
                   ).pack(anchor="w", padx=14, pady=(12, 6))
-        ttk.Checkbutton(win, text="同时把图片复制到 images\\（推荐，导出目录可直接训练）",
+        ttk.Checkbutton(win, text="同时把图片复制到 images\\（外部训练前需另划验证集）",
                         variable=v_copy).pack(anchor="w", padx=14)
         ttk.Checkbutton(win, text="用硬链接代替复制（仅同一块盘有效，省空间）",
                         variable=v_link).pack(anchor="w", padx=14, pady=(4, 0))
@@ -4500,8 +4555,8 @@ class SpecBox(tk.Tk):
                     if cb:
                         boxes.append({"cls": int(b.get("cls", 0)),
                                       **dict(zip(("x1", "y1", "x2", "y2"), cb))})
-            except Exception:
-                pass
+            except Exception as exc:
+                raise ValueError(f"标注读取失败：{jp}") from exc
         return boxes, (w, h)
 
 
@@ -4630,7 +4685,7 @@ def main():
                 pass
         cls, stat = import_isat_jsons(jd, imd, imgs, cls, log=print)
         os.makedirs(os.path.join(imd, WORK_DIR), exist_ok=True)
-        with open(cp, "w", encoding="utf-8") as f:
+        with atomic_json(cp) as f:
             json.dump(cls, f, ensure_ascii=False, indent=2)
         print("import:", stat)
         print("classes:", cls)

@@ -402,7 +402,7 @@ python specbox.py --import-isat <json目录> <图片目录>
 
 | 选项 | 结果 |
 |---|---|
-| **同时复制图片**（默认勾选） | 图片也复制到 `images\`，导出目录**可以直接训练** |
+| **同时复制图片**（默认勾选） | 图片也复制到 `images\`，外部训练前须划分独立验证集 |
 | 用硬链接代替复制 | 同一块盘时省空间，跨盘自动退回复制 |
 | 不勾复制 | 只出标签，`data.yaml` 的 `path` 指向当前图片目录 |
 
@@ -417,7 +417,7 @@ python specbox.py --import-isat <json目录> <图片目录>
     a.txt
     sub/b.txt
   classes.txt
-  data.yaml        # path: .  train/val: images
+  data.yaml        # path: .  train: images，需补充 val
 ```
 
 这个目录拿去就能直接跑 `yolo detect train data=data.yaml`。
@@ -436,7 +436,7 @@ python specbox.py --import-isat <json目录> <图片目录>
 - 坐标已归一化到 0–1，格式 `cls cx cy w h`，6 位小数
 - **没有目标的图也会写一个空 txt**（负样本，别删）
 - 子目录结构会原样镜像到 `labels/` 下（复制图片时 `images/` 也一样）
-- 训练前如果要用自己拆的 train/val，改 `data.yaml` 即可
+- 普通和合并导出均未划分验证集。外部训练前先分离 train/val，再修改 `data.yaml` 即可
 
 ### 合并导出（多个文件夹）
 
@@ -599,6 +599,8 @@ EarlyStopping: Training stopped early as no improvement observed in last 2 epoch
 > CPU 参考：300 张、imgsz=1280、120 epochs 大约 **20–40 小时**。建议先用 10 epochs 试水，确认 loss 在降、mAP 不是恒为 0 再拉长。
 
 ### 批量预标
+
+普通模型按名称匹配，预测到新类别会追加并保存。仅当模型全部类别名均为“类别0、类别1……”时按序号匹配。预标前请备份工程。
 
 工具栏点「预标」：
 
